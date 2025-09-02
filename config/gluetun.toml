@@ -1,0 +1,8 @@
+[[roles]]
+name = "qSticky"
+routes = [
+    "GET /v1/openvpn/portforwarded",
+    "GET /v1/openvpn/status"
+]
+auth = "apikey"
+apikey = "your_api_key_here"

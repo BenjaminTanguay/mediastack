@@ -1,0 +1,644 @@
+###########################################################################
+###########################################################################
+networks:
+  mediastack:
+    name: mediastack
+    driver: bridge
+    ipam:
+      driver: default
+      config:
+      - subnet: ${DOCKER_SUBNET:?err}
+        gateway: ${DOCKER_GATEWAY:?err}
+
+
+services:          
+###########################################################################
+###########################################################################
+##  Docker Compose File: Gluetun (qmcgaw)
+##  Function: VPN Client
+##
+##  Documentation: https://github.com/qdm12/gluetun-wiki
+##
+###########################################################################
+###########################################################################
+  gluetun:
+    image: qmcgaw/gluetun:latest
+    container_name: gluetun
+    restart: always
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    ports:
+      - 8888:8888/tcp                         # Gluetun Local Network HTTP proxy
+      - 8388:8388/tcp                         # Gluetun Local Network Shadowsocks
+      - 8388:8388/udp                         # Gluetun Local Network Shadowsocks
+      - ${GLUETUN_CONTROL_PORT:?err}:${GLUETUN_CONTROL_PORT:?err} # Gluetun Status Port
+
+# Comment out lines below if they are not going to use Gluetun VPN for Internet connection:
+
+      - ${WEBUI_PORT_QBITTORRENT:?err}:${WEBUI_PORT_QBITTORRENT:?err}   # WebUI Portal: qBittorrent
+      - ${QBIT_PORT:?err}:6881                # Transmission Torrent Port
+
+    volumes:
+      - ${FOLDER_FOR_DATA:?err}/gluetun:/gluetun
+    environment:
+      - PUID=${PUID:?err}
+      - PGID=${PGID:?err}
+      - UMASK=${UMASK:?err}
+      - TZ=${TIMEZONE:?err}
+      - GLUETUN_HTTP_CONTROL_SERVER_ENABLE=on
+      - VPN_SERVICE_PROVIDER=${VPN_SERVICE_PROVIDER:?err}
+      - OPENVPN_USER=${VPN_USERNAME:?err}
+      - OPENVPN_PASSWORD=${VPN_PASSWORD:?err}
+      - SERVER_COUNTRIES=${SERVER_COUNTRIES}
+      - SERVER_REGIONS=${SERVER_REGIONS}
+      - SERVER_CITIES=${SERVER_CITIES}
+      - SERVER_HOSTNAMES=${SERVER_HOSTNAMES}
+      - SERVER_CATEGORIES=${SERVER_CATEGORIES}
+      - FIREWALL_OUTBOUND_SUBNETS=${LOCAL_SUBNET:?err}
+      - OPENVPN_CUSTOM_CONFIG=${OPENVPN_CUSTOM_CONFIG}
+      - HTTP_CONTROL_SERVER_ADDRESS=:${GLUETUN_CONTROL_PORT:?err}
+      - VPN_PORT_FORWARDING=on
+      - VPN_PORT_FORWARDING_STATUS_FILE=/gluetun/forwarded_port
+      - VPN_TYPE=${VPN_TYPE}
+      - VPN_ENDPOINT_IP=${VPN_ENDPOINT_IP}
+      - VPN_ENDPOINT_PORT=${VPN_ENDPOINT_PORT}
+      - WIREGUARD_PUBLIC_KEY=${WIREGUARD_PUBLIC_KEY}
+      - WIREGUARD_PRIVATE_KEY=${WIREGUARD_PRIVATE_KEY}
+      - WIREGUARD_PRESHARED_KEY=${WIREGUARD_PRESHARED_KEY}
+      - WIREGUARD_ADDRESSES=${WIREGUARD_ADDRESSES}
+      - HTTPPROXY=on
+      - SHADOWSOCKS=on
+    networks:
+      mediastack:
+        ipv4_address: 172.28.10.100
+###########################################################################
+###########################################################################
+##
+##  Docker Compose File: Bazarr (LinuxServer.io)
+##  Function: Download subtitles for Radarr and Sonarr
+##
+##  Documentation: https://docs.linuxserver.io/images/docker-bazarr
+##
+###########################################################################
+###########################################################################
+  bazarr:
+    image: lscr.io/linuxserver/bazarr:latest
+    container_name: bazarr
+    restart: unless-stopped
+    volumes:
+      - ${FOLDER_FOR_MEDIA:?err}:/data
+      - ${FOLDER_FOR_DATA:?err}/bazarr:/config
+    ports:
+      - ${WEBUI_PORT_BAZARR:?err}:${WEBUI_PORT_BAZARR:?err}
+    environment:
+      - PUID=${PUID:?err}
+      - PGID=${PGID:?err}
+      - TZ=${TIMEZONE:?err}
+      - DOCKER_MODS=ghcr.io/themepark-dev/theme.park:bazarr
+      - TP_THEME=${TP_THEME:?err}
+    networks:
+      - mediastack
+
+
+###########################################################################
+###########################################################################
+##
+##  Docker Compose File: calibre-web-automated
+##  Function: Hosts and converts book collection
+##
+###########################################################################
+###########################################################################
+
+  calibre-web-automated:
+    image: crocodilestick/calibre-web-automated:latest
+    container_name: calibre-web-automated
+    environment:
+      # Only change these if you know what you're doing
+      - PUID=${PUID:?err}
+      - PGID=${PGID:?err}
+      - TZ=${TIMEZONE:?err}
+      # Hardcover API Key required for Hardcover as a Metadata Provider, get one here: https://docs.hardcover.app/api/getting-started/
+      - HARDCOVER_TOKEN=${HARDCOVER_API_KEY:?err}
+    volumes:
+      # CW users migrating should stop their existing CW instance, make a copy of the config folder, and bind that here to carry over all of their user settings ect.
+      - ${FOLDER_FOR_DATA:?err}/calibre:/config
+      # This is an ingest dir, NOT a library one. Anything added here will be automatically added to your library according to the settings you have configured in CWA Settings page. All files placed here are REMOVED AFTER PROCESSING
+      - ${FOLDER_FOR_MEDIA:?err}/media/books:/cwa-book-ingest
+      # If you don't have an existing library, CWA will automatically create one at the bind provided here
+      - ${FOLDER_FOR_MEDIA:?err}/calibre:/calibre-library
+      # If you use calibre plugins, you can bind your plugins folder here to have CWA attempt to add them to it's workflow (WIP)
+      - ${FOLDER_FOR_DATA:?err}/calibre/plugin:/config/.config/calibre/plugins
+    ports:
+      # Change the first number to change the port you want to access the Web UI, not the second
+      - ${WEBUI_PORT_CALIBRE:?err}:${WEBUI_PORT_CALIBRE:?err}
+    restart: unless-stopped
+    networks:
+      - mediastack
+
+
+  calibre-web-automated-book-downloader:
+    image: ghcr.io/calibrain/calibre-web-automated-book-downloader:latest
+    container_name: calibre-web-automated-book-downloader
+    environment:
+      FLASK_PORT: ${WEBUI_PORT_CALIBRE_DOWNLOADER:?err}
+      LOG_LEVEL: info
+      BOOK_LANGUAGE: en
+      USE_BOOK_TITLE: true
+      TZ: ${TIMEZONE:?err}
+      APP_ENV: prod
+      UID: ${PUID:?err}
+      GID: ${PGID:?err}
+      CWA_DB_PATH: /app.db
+    ports:
+      - ${WEBUI_PORT_CALIBRE_DOWNLOADER:?err}:${WEBUI_PORT_CALIBRE_DOWNLOADER:?err}
+    restart: unless-stopped
+    volumes:
+      # This is where the books will be downloaded to, usually it would be
+      # the same as whatever you gave in "calibre-web-automated"
+      - ${FOLDER_FOR_MEDIA:?err}/media/books:/cwa-book-ingest
+      # This is the location of CWA's app.db, which contains authentication
+      # details
+      - ${FOLDER_FOR_DATA:?err}/calibre/app.db:/app.db:ro
+    networks:
+      - mediastack
+###########################################################################
+###########################################################################
+##
+##  Docker Compose File: Cleanuparr (LinuxServer.io)
+##  Function: Clean up bad downloads (extension blocked) or done seeds
+##
+##  Documentation: https://cleanuparr.github.io/Cleanuparr/docs/installation/
+##
+###########################################################################
+###########################################################################
+  cleanuparr:
+    image: ghcr.io/cleanuparr/cleanuparr:latest
+    container_name: cleanuparr
+    restart: unless-stopped
+    volumes:
+      - ${FOLDER_FOR_DATA:?err}/cleanuparr:/config
+    environment:
+      - PUID=${PUID:?err}
+      - PGID=${PGID:?err}
+      - TZ=${TIMEZONE:?err}
+      - UMASK=${UMASK:?err}
+      - PORT=${WEBUI_PORT_CLEANUPARR:?err}
+      - BASE_PATH=
+    ports:
+      - ${WEBUI_PORT_CLEANUPARR:?err}:${WEBUI_PORT_CLEANUPARR:?err}
+    networks:
+      - mediastack
+
+###########################################################################
+###########################################################################
+##
+##  Docker Compose File: Flaresolverr (Flaresolverr)
+##  Function: Cloudflare Proxy Server
+##
+##  Documentation: https://github.com/FlareSolverr/FlareSolverr
+##
+###########################################################################
+###########################################################################
+  flaresolverr:
+    image: ghcr.io/flaresolverr/flaresolverr:latest
+    container_name: flaresolverr
+    restart: unless-stopped
+    environment:
+      - LOG_LEVEL=info
+      - LOG_HTML=false
+      - CAPTCHA_SOLVER=none
+      - TZ=${TIMEZONE:?err}
+    ports:
+      - ${FLARESOLVERR_PORT:?err}:${FLARESOLVERR_PORT:?err}
+    networks:
+      - mediastack
+
+###########################################################################
+###########################################################################
+##
+##  Docker Compose File: Jellyfin (LinuxServer.io)
+##  Function: Media Server
+##
+##  Documentation: https://jellyfin.org/docs/general/administration/installing#docker
+##  https://jellyfin.org/docs/general/administration/hardware-acceleration/
+##
+###########################################################################
+###########################################################################
+  jellyfin:
+    image: lscr.io/linuxserver/jellyfin:latest
+    container_name: jellyfin
+    restart: unless-stopped
+    volumes:
+      - ${FOLDER_FOR_MEDIA:?err}/media:/data/media
+      - ${FOLDER_FOR_DATA:?err}/jellyfin:/config
+    ports:
+      - ${WEBUI_PORT_JELLYFIN:?err}:${WEBUI_PORT_JELLYFIN:?err}
+    environment:
+      - PUID=${PUID:?err}
+      - PGID=${PGID:?err}
+      - UMASK=${UMASK:?err}
+      - TZ=${TIMEZONE:?err}
+#      - JELLYFIN_PublishedServerUrl=${LOCAL_DOCKER_IP:?err}  # Enable for DLNA - Only works on HOST Network Mode
+    networks:
+      - mediastack
+
+###########################################################################
+###########################################################################
+##
+##  Docker Compose File: Heimdall (LinuxServer.io)
+##  Function: Organise links to web sites and web applications
+##
+##  Documentation: https://docs.linuxserver.io/images/docker-heimdall
+##
+###########################################################################
+###########################################################################
+  heimdall:
+    image: lscr.io/linuxserver/heimdall:latest
+    container_name: heimdall
+    restart: unless-stopped
+    volumes:
+      - ${FOLDER_FOR_DATA:?err}/heimdall:/config
+    environment:
+      - PUID=${PUID:?err}
+      - PGID=${PGID:?err}
+      - UMASK=${UMASK:?err}
+      - TZ=${TIMEZONE:?err}
+    ports:
+      - ${WEBUI_PORT_HEIMDALL:?err}:80
+    networks:
+      - mediastack
+      
+###########################################################################
+###########################################################################
+##
+##  Docker Compose File: Huntarr
+##  Function: ARR Missing Content Manager
+##
+##  Documentation: https://github.com/plexguide/Huntarr.io
+##
+###########################################################################
+###########################################################################
+  huntarr:
+    image: huntarr/huntarr:latest
+    container_name: huntarr
+    restart: unless-stopped
+    volumes:
+      - ${FOLDER_FOR_DATA:?err}/huntarr:/config
+    environment:
+      - PUID=${PUID:?err}
+      - PGID=${PGID:?err}
+      - TZ=${TIMEZONE:?err}
+    ports:
+      - ${WEBUI_PORT_HUNTARR:?err}:${WEBUI_PORT_HUNTARR:?err}
+    networks:
+      - mediastack
+
+###########################################################################
+###########################################################################
+##
+##  Docker Compose File: Lidarr (LinuxServer.io)
+##  Function: Music Library Manager
+##
+##  Documentation: https://docs.linuxserver.io/images/docker-lidarr
+##
+###########################################################################
+###########################################################################
+  lidarr:
+    image: lscr.io/linuxserver/lidarr:latest
+    container_name: lidarr
+    restart: unless-stopped
+    volumes:
+      - ${FOLDER_FOR_MEDIA:?err}:/data
+      - ${FOLDER_FOR_DATA:?err}/lidarr:/config
+    environment:
+      - PUID=${PUID:?err}
+      - PGID=${PGID:?err}
+      - TZ=${TIMEZONE:?err}
+      - DOCKER_MODS=ghcr.io/themepark-dev/theme.park:lidarr
+      - TP_THEME=${TP_THEME:?err}
+    ports:
+      - ${WEBUI_PORT_LIDARR:?err}:${WEBUI_PORT_LIDARR:?err}
+    networks:
+      - mediastack
+
+###########################################################################
+###########################################################################
+##
+##  Docker Compose File: Mylar3 (LinuxServer.io)
+##  Function: Comic Library Manager
+##
+##  Documentation: https://github.com/mylar3/mylar3/wiki
+##
+###########################################################################
+###########################################################################
+  mylar:
+    image: lscr.io/linuxserver/mylar3:latest
+    container_name: mylar
+    restart: unless-stopped
+    volumes:
+      - ${FOLDER_FOR_MEDIA:?err}:/data
+      - ${FOLDER_FOR_DATA:?err}/mylar:/config
+    environment:
+      - PUID=${PUID:?err}
+      - PGID=${PGID:?err}
+      - TZ=${TIMEZONE:?err}
+      - DOCKER_MODS=ghcr.io/themepark-dev/theme.park:mylar3
+      - TP_THEME=${TP_THEME:?err}
+    ports:
+      - ${WEBUI_PORT_MYLAR:?err}:${WEBUI_PORT_MYLAR:?err}
+    networks:
+      - mediastack
+
+###########################################################################
+###########################################################################
+##
+##  Docker Compose File: Prowlarr (LinuxServer.io)
+##  Function: Indexer and Search Manager
+##
+##  Documentation: https://docs.linuxserver.io/images/docker-prowlarr
+##
+###########################################################################
+###########################################################################
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:develop
+    container_name: prowlarr
+    restart: unless-stopped
+    volumes:
+      - ${FOLDER_FOR_DATA:?err}/prowlarr:/config
+    environment:
+      - PUID=${PUID:?err}
+      - PGID=${PGID:?err}
+      - TZ=${TIMEZONE:?err}
+      - DOCKER_MODS=ghcr.io/themepark-dev/theme.park:prowlarr
+      - TP_THEME=${TP_THEME:?err}
+    ports:
+      - ${WEBUI_PORT_PROWLARR:?err}:${WEBUI_PORT_PROWLARR:?err}
+    networks:
+      mediastack:
+        ipv4_address: 172.28.10.200
+
+###########################################################################
+###########################################################################
+##
+##  Docker Compose File: qBittorrent (LinuxServer.io)
+##  Function: Torrent Download Client
+##
+##  Documentation: https://docs.linuxserver.io/images/docker-qbittorrent
+##
+###########################################################################
+###########################################################################
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:latest
+    container_name: qbittorrent
+    restart: unless-stopped
+    depends_on:
+      gluetun:
+        condition: service_healthy
+        restart: true
+    volumes:
+      - ${FOLDER_FOR_MEDIA:?err}:/data
+      - ${FOLDER_FOR_DATA:?err}/qbittorrent:/config
+    environment:
+      - PUID=${PUID:?err}
+      - PGID=${PGID:?err}
+      - UMASK=${UMASK:?err}
+      - TZ=${TIMEZONE:?err}
+      - WEBUI_PORT=${WEBUI_PORT_QBITTORRENT:?err}
+      - TP_THEME=${TP_THEME:?err}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf https://api.ipify.org || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    ## Do Not Change Network for qBittorrent
+    ## qBittorrent MUST always use a VPN / Secure Internet connection
+    network_mode: "service:gluetun"
+
+###########################################################################
+###########################################################################
+##
+##  Docker Compose File: qsticky
+##  Function: Automatically set the forwarded port from gluetun to qbittorrent
+##
+##  Documentation: https://github.com/monstermuffin/qSticky
+##
+###########################################################################
+###########################################################################
+  qsticky:
+    image: ghcr.io/monstermuffin/qsticky:latest
+    container_name: qsticky
+    environment:
+      # qbittorrent settings
+      QBITTORRENT_HOST: gluetun
+      QBITTORRENT_HTTPS: false
+      QBITTORRENT_PORT: ${WEBUI_PORT_QBITTORRENT:?err}
+      # gluetun settings
+      GLUETUN_HOST: gluetun
+      GLUETUN_PORT: ${GLUETUN_CONTROL_PORT:?err}
+      GLUETUN_AUTH_TYPE: apikey
+      GLUETUN_APIKEY: ${GLUETUN_API_KEY:?err}
+      LOG_LEVEL: DEBUG
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import json; exit(0 if json.load(open('/app/health/status.json'))['healthy'] else 1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: always
+    networks:
+      - mediastack
+
+###########################################################################
+###########################################################################
+##
+##  Docker Compose File: Radarr (LinuxServer.io)
+##  Function: Movie Library Manager
+##
+##  Documentation: https://docs.linuxserver.io/images/docker-radarr
+##
+###########################################################################
+###########################################################################
+  radarr:
+    image: lscr.io/linuxserver/radarr:latest
+    container_name: radarr
+    restart: unless-stopped
+    volumes:
+      - ${FOLDER_FOR_MEDIA:?err}:/data
+      - ${FOLDER_FOR_DATA:?err}/radarr:/config
+    environment:
+      - PUID=${PUID:?err}
+      - PGID=${PGID:?err}
+      - TZ=${TIMEZONE:?err}
+      - DOCKER_MODS=ghcr.io/themepark-dev/theme.park:radarr
+      - TP_THEME=${TP_THEME:?err}
+    ports:
+      - ${WEBUI_PORT_RADARR:?err}:${WEBUI_PORT_RADARR:?err}
+    networks:
+      - mediastack
+
+###########################################################################
+###########################################################################
+##
+##  Docker Compose File: Sonarr (LinuxServer.io)
+##  Function: Series Library Manager (TV Shows)
+##
+##  Documentation: https://docs.linuxserver.io/images/docker-sonarr
+##
+###########################################################################
+###########################################################################
+  sonarr:
+    image: lscr.io/linuxserver/sonarr:latest
+    container_name: sonarr
+    restart: unless-stopped
+    volumes:
+      - ${FOLDER_FOR_MEDIA:?err}:/data
+      - ${FOLDER_FOR_DATA:?err}/sonarr:/config
+    environment:
+      - PUID=${PUID:?err}
+      - PGID=${PGID:?err}
+      - TZ=${TIMEZONE:?err}
+      - DOCKER_MODS=ghcr.io/themepark-dev/theme.park:sonarr
+      - TP_THEME=${TP_THEME:?err}
+    ports:
+      - ${WEBUI_PORT_SONARR:?err}:${WEBUI_PORT_SONARR:?err}
+    networks:
+      - mediastack
+
+###########################################################################
+###########################################################################
+##
+##  Docker Compose File: Unpackerr (Hotio.Dev)
+##  Function: Archive Media Extraction
+##
+##  Documentation: https://github.com/davidnewhall/unpackerr
+##  https://github.com/davidnewhall/unpackerr/blob/master/examples/docker-compose.yml
+##
+###########################################################################
+###########################################################################
+  unpackerr:
+    image: golift/unpackerr
+    container_name: unpackerr
+    restart: unless-stopped
+    user: ${PUID:?err}:${PGID:?err}
+    volumes:
+      - ${FOLDER_FOR_MEDIA:?err}:/data
+      - ${FOLDER_FOR_DATA:?err}/unpackerr:/config
+      - ${FOLDER_FOR_DATA:?err}/logs/unpackerr:/var/log
+    networks:
+      - mediastack
+    ports:
+      - 4090:${METRICS_PORT_UNPACKERR?:err}
+    environment:
+      - UMASK=${UMASK:?err}
+      - TZ=${TIMEZONE:?err}
+    # Remove all lines that begin with UN_CMDHOOK, UN_WEBHOOK, UN_FOLDER, UN_WEBSERVER, and other apps you do not use.
+    ## Global Settings
+      - UN_DEBUG=false
+      - UN_QUIET=false
+      - UN_ERROR_STDERR=false
+      - UN_ACTIVITY=false
+      - UN_LOG_QUEUES=1m
+      - UN_LOG_FILE=/var/log/unpackerr.log
+      - UN_LOG_FILES=10
+      - UN_LOG_FILE_MB=10
+      - UN_LOG_FILE_MODE=0644
+      - UN_INTERVAL=2m
+      - UN_START_DELAY=1m
+      - UN_RETRY_DELAY=5m
+      - UN_MAX_RETRIES=3
+      - UN_PARALLEL=1
+      - UN_FILE_MODE=0644
+      - UN_DIR_MODE=2755
+      ## Web Server
+      - UN_WEBSERVER_METRICS=true
+      - UN_WEBSERVER_LISTEN_ADDR=0.0.0.0:${METRICS_PORT_UNPACKERR:?err}
+      - UN_WEBSERVER_LOG_FILE=/var/log/server.log
+      - UN_WEBSERVER_LOG_FILES=10
+      - UN_WEBSERVER_LOG_FILE_MB=10
+      - UN_WEBSERVER_SSL_CERT_FILE=
+      - UN_WEBSERVER_SSL_KEY_FILE=
+      - UN_WEBSERVER_URLBASE=/
+      - UN_WEBSERVER_UPSTREAMS=
+      ## Folder Settings
+      - UN_FOLDERS_INTERVAL=1s
+      - UN_FOLDERS_BUFFER=20000
+      ## Mylar Settings
+      ## Mylar Config - Copy API Key from: http://mylar:8090/general/settings
+      - UN_MYLAR_0_URL=http://mylar:${WEBUI_PORT_MYLAR?:err}
+      - UN_MYLAR_0_API_KEY=0123456789abcdef0123456789abcdef
+      - UN_MYLAR_0_PATHS_0=/data/torrents/comics
+      - UN_MYLAR_0_PROTOCOLS=torrent
+      - UN_MYLAR_0_TIMEOUT=10s
+      - UN_MYLAR_0_DELETE_DELAY=5m
+      - UN_MYLAR_0_DELETE_ORIG=false
+      - UN_MYLAR_0_SYNCTHING=false
+      ## Sonarr Settings
+      ## Sonarr Config - Copy API Key from: http://sonarr:8989/general/settings
+      - UN_SONARR_0_URL=http://sonarr:${WEBUI_PORT_SONARR?:err}
+      - UN_SONARR_0_API_KEY=0123456789abcdef0123456789abcdef
+      - UN_SONARR_0_PATHS_0=/data/torrents/anime
+      - UN_SONARR_0_PATHS_1=/data/torrents/tv
+      - UN_SONARR_0_PROTOCOLS=torrent
+      - UN_SONARR_0_TIMEOUT=10s
+      - UN_SONARR_0_DELETE_DELAY=5m
+      - UN_SONARR_0_DELETE_ORIG=false
+      - UN_SONARR_0_SYNCTHING=false
+      ## Radarr Settings
+      ## Radarr Config - Copy API Key from: http://radarr:7878/general/settings
+      - UN_RADARR_0_URL=http://radarr:${WEBUI_PORT_RADARR?:err}
+      - UN_RADARR_0_API_KEY=0123456789abcdef0123456789abcdef
+      - UN_RADARR_0_PATHS_0=/data/torrents/movies
+      - UN_RADARR_0_PROTOCOLS=torrent
+      - UN_RADARR_0_TIMEOUT=10s
+      - UN_RADARR_0_DELETE_DELAY=5m
+      - UN_RADARR_0_DELETE_ORIG=false
+      - UN_RADARR_0_SYNCTHING=false
+      ## Lidarr Settings
+      ## Lidarr Config - Copy API Key from: http://lidarr:8686/general/settings
+      - UN_LIDARR_0_URL=http://lidarr:${WEBUI_PORT_LIDARR?:err}
+      - UN_LIDARR_0_API_KEY=0123456789abcdef0123456789abcdef
+      - UN_LIDARR_0_PATHS_0=/data/torrents/music
+      - UN_LIDARR_0_PROTOCOLS=torrent
+      - UN_LIDARR_0_TIMEOUT=10s
+      - UN_LIDARR_0_DELETE_DELAY=5m
+      - UN_LIDARR_0_DELETE_ORIG=false
+      - UN_LIDARR_0_SYNCTHING=false
+      ## Watch Folders
+      - UN_FOLDER_0_PATH=/data/torrents/complete
+      - UN_FOLDER_0_EXTRACT_PATH=
+      - UN_FOLDER_0_DELETE_AFTER=10m
+      - UN_FOLDER_0_DISABLE_RECURSION=false
+      - UN_FOLDER_0_DELETE_FILES=false
+      - UN_FOLDER_0_DELETE_ORIGINAL=false
+      - UN_FOLDER_0_DISABLE_LOG=false
+      - UN_FOLDER_0_MOVE_BACK=false
+      - UN_FOLDER_0_EXTRACT_ISOS=false
+      ## Web Hooks
+      - UN_WEBHOOK_0_URL=https://notifiarr.com/api/v1/notification/unpackerr/api_key_from_notifiarr_com
+      - UN_WEBHOOK_0_NAME=
+      - UN_WEBHOOK_0_SILENT=false
+      - UN_WEBHOOK_0_EVENTS_0=1
+      - UN_WEBHOOK_0_EVENTS_1=4
+      - UN_WEBHOOK_0_EVENTS_2=6
+      - UN_WEBHOOK_0_NICKNAME=Unpackerr
+      - UN_WEBHOOK_0_CHANNEL=
+      - UN_WEBHOOK_0_EXCLUDE_0=readarr
+      - UN_WEBHOOK_0_EXCLUDE_1=lidarr
+      - UN_WEBHOOK_0_TEMPLATE_PATH=
+      - UN_WEBHOOK_0_TEMPLATE=
+      - UN_WEBHOOK_0_IGNORE_SSL=false
+      - UN_WEBHOOK_0_TIMEOUT=10s
+      - UN_WEBHOOK_0_CONTENT_TYPE=application/json
+      ## Command Hooks
+      - UN_CMDHOOK_0_COMMAND=/data/torrents/unpackerr.sh
+      - UN_CMDHOOK_0_NAME=
+      - UN_CMDHOOK_0_SHELL=false
+      - UN_CMDHOOK_0_SILENT=false
+      - UN_CMDHOOK_0_EVENTS_0=1
+      - UN_CMDHOOK_0_EVENTS_1=4
+      - UN_CMDHOOK_0_EVENTS_2=7
+      - UN_CMDHOOK_0_EXCLUDE_0=readarr
+      - UN_CMDHOOK_0_EXCLUDE_1=lidarr
+      - UN_CMDHOOK_0_TIMEOUT=10s
+

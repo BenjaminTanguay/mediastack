@@ -1,0 +1,13 @@
+[Unit]
+Description=Start media stack containers at boot
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/tv/mediacenter
+ExecStart=/usr/bin/bash /home/tv/mediacenter/restart.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
